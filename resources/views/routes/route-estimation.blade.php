@@ -835,6 +835,34 @@
                     <span id="est_eta">
                         -
                     </span>
+                    <hr>
+
+<strong>Comparison Description:</strong>
+
+<div class="mt-2">
+    <strong>Start – Destination:</strong>
+    <span id="comparison_route">-</span>
+</div>
+
+<div>
+    <strong>Actual Time:</strong>
+    <span id="comparison_actual">-</span>
+</div>
+
+<div>
+    <strong>Estimated Time:</strong>
+    <span id="comparison_estimated">-</span>
+</div>
+
+<div>
+    <strong>Absolute Error:</strong>
+    <span id="comparison_error">-</span>
+</div>
+
+<div>
+    <strong>Comparison Status:</strong>
+    <span id="comparison_status">-</span>
+</div>
 
 
                 </div>
@@ -1062,6 +1090,10 @@ $(document).ready(function () {
 
     let selectedHistoryMarker = null;
 
+    let selectedStartHistory = null;
+    
+    let selectedDestinationHistory = null;
+
 
     // =====================================================
     // INITIALIZE MAP
@@ -1112,6 +1144,14 @@ $(document).ready(function () {
         'change',
         function () {
 
+            selectedStartHistory = null;
+            selectedDestinationHistory = null;
+
+            $('#comparison_route').text('-');
+            $('#comparison_actual').text('-');
+            $('#comparison_estimated').text('-');
+            $('#comparison_error').text('-');
+
             // Hapus history yang sebelumnya dipilih
 
             $('#start_history_id')
@@ -1160,7 +1200,7 @@ $(document).ready(function () {
 
             $('#start-history-info')
                 .hide();
-
+            selectedStartHistory = null;
         }
     );
 
@@ -1178,7 +1218,7 @@ $(document).ready(function () {
 
             $('#destination-history-info')
                 .hide();
-
+            selectedDestinationHistory = null;
         }
     );
 
@@ -1665,12 +1705,13 @@ $(document).ready(function () {
 
             initializeMap();
 
-
+            selectedStartHistory = row;
             showSelectedHistoryPoint(
                 latitude,
                 longitude,
                 row,
                 'start'
+                
             );
 
         }
@@ -1715,12 +1756,13 @@ $(document).ready(function () {
 
             initializeMap();
 
-
+            selectedDestinationHistory = row;
             showSelectedHistoryPoint(
                 latitude,
                 longitude,
                 row,
                 'destination'
+                
             );
 
         }
@@ -1918,7 +1960,120 @@ $(document).ready(function () {
 
     }
 
+function formatComparisonDuration(seconds) {
 
+    seconds = Math.abs(Math.round(seconds));
+
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor((seconds % 86400) / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const remainingSeconds = seconds % 60;
+
+    let result = [];
+
+    if (days > 0) result.push(days + ' days');
+    if (hours > 0) result.push(hours + ' hours');
+    if (minutes > 0) result.push(minutes + ' minutes');
+
+    result.push(remainingSeconds + ' seconds');
+
+    return result.join(' ');
+}
+
+
+function calculateTimeComparison(data) {
+
+    if (!selectedStartHistory || !selectedDestinationHistory) {
+
+        $('#comparison_route').text('-');
+        $('#comparison_actual').text('History not selected');
+        $('#comparison_estimated').text('-');
+        $('#comparison_error').text('-');
+
+        return;
+    }
+
+    const startTime = new Date(
+    selectedStartHistory.datetime_utc
+);
+
+const destinationTime = new Date(
+    selectedDestinationHistory.datetime_utc
+);
+
+// Validasi format tanggal
+if (
+    isNaN(startTime.getTime()) ||
+    isNaN(destinationTime.getTime())
+) {
+
+    $('#comparison_route').text('-');
+    $('#comparison_actual').text('Invalid history time');
+    $('#comparison_estimated').text('-');
+    $('#comparison_error').text('-');
+
+    return;
+}
+
+// Validasi urutan waktu
+if (destinationTime <= startTime) {
+
+    $('#comparison_route').text('-');
+    $('#comparison_actual').text('Invalid time sequence');
+    $('#comparison_estimated').text('-');
+    $('#comparison_error').text('-');
+
+    return;
+}
+
+    // Actual AIS duration
+    const actualSeconds =
+        (destinationTime - startTime) / 1000;
+
+    // Estimated duration based on distance and speed
+    const estimatedSeconds =
+        (Number(data.distance_nm) /
+        Number(data.speed_knots)) * 3600;
+
+    if (
+        !isFinite(estimatedSeconds) ||
+        estimatedSeconds <= 0
+    ) {
+        return;
+    }
+
+    // Absolute difference
+    const errorSeconds = Math.abs(
+    actualSeconds - estimatedSeconds
+    );
+
+    const comparisonStatus =
+        estimatedSeconds > actualSeconds
+        ? 'Estimation is slower than actual'
+        : estimatedSeconds < actualSeconds
+        ? 'Estimation is faster than actual'
+        : 'Estimation matches actual time';
+
+    // Route description
+    $('#comparison_route').text(
+        startTime.toISOString() + ' – ' +
+        destinationTime.toISOString()
+    );
+
+    $('#comparison_actual').text(
+        formatComparisonDuration(actualSeconds)
+    );
+
+    $('#comparison_estimated').text(
+        formatComparisonDuration(estimatedSeconds)
+    );
+
+    $('#comparison_error').text(
+        formatComparisonDuration(errorSeconds)
+    );
+
+    $('#comparison_status').text(comparisonStatus);
+}
     // =====================================================
     // CALCULATE ESTIMATION
     // =====================================================
@@ -2288,6 +2443,12 @@ $(document).ready(function () {
                             data.eta_formatted
                         );
 
+                    // =========================================
+                    // TIME COMPARISON
+                    // =========================================
+
+                    calculateTimeComparison(data);
+
 
                     // =========================================
                     // SHOW RESULT
@@ -2605,77 +2766,74 @@ $(document).ready(function () {
         `);
 
 
-        // =================================================
-        // ROUTE WAYPOINT MARKERS
-        // =================================================
+        
+// =================================================
+// ROUTE WAYPOINT & SNAP MARKERS
+// =================================================
 
-        data.route_path.forEach(
-            point => {
+data.route_path.forEach(point => {
 
-                if (
-                    point.type !==
-                    'waypoint'
-                ) {
+    const type = String(point.type || '').toLowerCase();
 
-                    return;
+    const lat = Number(point.latitude);
+    const lon = Number(point.longitude);
 
-                }
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+        return;
+    }
 
+    let color = '#6c757d';
+    let radius = 4;
+    let title = 'Route Waypoint';
 
-                L.circleMarker(
-                    [
+    if (type === 'start_snap') {
+        color = '#007bff';
+        radius = 10;
+        title = 'START SNAP';
+    } 
+    else if (
+        type === 'destination_snap' ||
+        type === 'end_snap'
+    ) {
+        color = '#fd7e14';
+        radius = 12;
+        title = 'END SNAP';
+    } 
+    else if (type === 'waypoint') {
+        color = '#6c757d';
+        radius = 4;
+    } 
+    else {
+        return;
+    }
 
-                        parseFloat(
-                            point.latitude
-                        ),
+    const marker = L.circleMarker(
+        [lat, lon],
+        {
+            radius: radius,
+            color: '#ffffff',
+            weight: 2,
+            fillColor: color,
+            fillOpacity: 1,
+            interactive: true,
+            bubblingMouseEvents: false
+        }
+    ).addTo(estimationMap);
 
-                        parseFloat(
-                            point.longitude
-                        )
+    marker.bindPopup(`
+        <b>${title}</b>
+        <hr>
+        Type: ${type}<br>
+        Sequence: ${point.sequence ?? '-'}<br>
+        Latitude: ${lat.toFixed(7)}<br>
+        Longitude: ${lon.toFixed(7)}
+    `);
 
-                    ],
-                    {
+   
 
-                        radius: 3,
+    
 
-                        stroke: false,
-
-                        fillOpacity: 0.7
-
-                    }
-
-                )
-                .bindPopup(`
-
-                    <b>Route Waypoint</b>
-
-                    <br>
-
-                    Sequence:
-                    ${point.sequence ?? '-'}
-
-                    <br>
-
-                    Latitude:
-                    ${Number(
-                        point.latitude
-                    ).toFixed(6)}
-
-                    <br>
-
-                    Longitude:
-                    ${Number(
-                        point.longitude
-                    ).toFixed(6)}
-
-                `)
-
-                .addTo(
-                    estimationMap
-                );
-
-            }
-        );
+});
 
 
         // =================================================
